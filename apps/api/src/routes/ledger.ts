@@ -130,7 +130,7 @@ ledgerRouter.post("/entries", requireDataKey, async (req: AppRequest, res) => {
       ip_address: req.clientIp,
       device: req.clientDevice,
     });
-    await notifyOwners(req.workspace!, {
+    await notifyOwners(req.workspace!, dek, {
       title: entry.type === "incoming" ? "Money in" : "Money out",
       body: `${req.user!.name} recorded ${parsed.data.amount} (${entry.type})`,
       entity_type: "ledger_entry",

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth, type AppRequest } from "../auth.js";
+import { openText } from "../data-crypto.js";
 import { queryWorkspace } from "../db.js";
 import { requireLicense } from "../middleware.js";
 
@@ -9,6 +10,7 @@ notificationsRouter.use(requireAuth, requireLicense);
 
 notificationsRouter.get("/", async (req: AppRequest, res) => {
   const unreadOnly = req.query.unread === "true";
+  const dek = req.dataKey ?? null;
   const result = await queryWorkspace(
     req.workspace!,
     `SELECT notification_id, title, body, entity_type, entity_id, read_at, created_at
@@ -26,7 +28,11 @@ notificationsRouter.get("/", async (req: AppRequest, res) => {
     [req.user!.user_id],
   );
   res.json({
-    notifications: result.rows,
+    notifications: result.rows.map((n) => ({
+      ...n,
+      title: openText(dek, n.title),
+      body: openText(dek, n.body),
+    })),
     unread_count: Number(unread.rows[0]?.count ?? 0),
   });
 });

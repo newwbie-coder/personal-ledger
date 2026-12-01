@@ -1,9 +1,11 @@
 import type { WorkspaceRecord } from "./workspaces.js";
+import { sealField } from "./data-crypto.js";
 import { queryWorkspace } from "./db.js";
 
 /** Notify all active owners in the workspace (in-app bell). */
 export async function notifyOwners(
   workspace: WorkspaceRecord,
+  dek: Buffer,
   input: {
     title: string;
     body: string;
@@ -16,6 +18,8 @@ export async function notifyOwners(
     workspace,
     `SELECT user_id FROM users WHERE role = 'owner' AND active = TRUE`,
   );
+  const title = sealField(dek, input.title);
+  const body = sealField(dek, input.body);
   for (const owner of owners.rows) {
     if (input.exclude_user_id && owner.user_id === input.exclude_user_id) continue;
     await queryWorkspace(
@@ -24,8 +28,8 @@ export async function notifyOwners(
        VALUES ($1, $2, $3, $4, $5)`,
       [
         owner.user_id,
-        input.title,
-        input.body,
+        title,
+        body,
         input.entity_type ?? null,
         input.entity_id ?? null,
       ],

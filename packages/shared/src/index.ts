@@ -40,7 +40,7 @@ export interface DashboardStats {
 }
 
 export interface HealthResponse {
-  database: "OK" | "ERROR";
+  database: "OK" | "ERROR" | "NOT_CONFIGURED";
   setup_complete: boolean;
   chain: "OK" | "BROKEN" | "UNCHECKED";
   chain_checked_at: string | null;

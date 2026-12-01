@@ -7,22 +7,30 @@ export function LoginPage() {
   const { login, user, loading } = useAuth();
   const [companyName, setCompanyName] = useState("");
   const [setupComplete, setSetupComplete] = useState<boolean | null>(null);
+  const [databaseConfigured, setDatabaseConfigured] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<{ setup_complete: boolean; company_name: string | null }>("/setup/status")
+    api<{
+      setup_complete: boolean;
+      company_name: string | null;
+      database_configured?: boolean;
+    }>("/setup/status")
       .then((s) => {
         setSetupComplete(s.setup_complete);
+        setDatabaseConfigured(s.database_configured ?? true);
         setCompanyName(s.company_name ?? "");
       })
       .catch(() => setSetupComplete(true));
   }, []);
 
   if (!loading && user) return <Navigate to="/" replace />;
-  if (setupComplete === false) return <Navigate to="/setup" replace />;
+  if (setupComplete === false || databaseConfigured === false) {
+    return <Navigate to="/setup" replace />;
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();

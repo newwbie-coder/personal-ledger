@@ -61,11 +61,13 @@ transfersRouter.post(
           req.workspace!,
           parsed.data.source_firm_id,
           client,
+          dek,
         );
         const destination = await requireActiveFirm(
           req.workspace!,
           parsed.data.destination_firm_id,
           client,
+          dek,
         );
 
         const sealedAmount = sealAmount(dek, parsed.data.amount);

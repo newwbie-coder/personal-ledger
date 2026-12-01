@@ -21,10 +21,46 @@ function keysDir(): string {
 const dataKeyPath = () => path.join(keysDir(), "workspace.key");
 const jwtSecretPath = () => path.join(keysDir(), "jwt.secret");
 const recoveryKitPath = () => path.join(keysDir(), "recovery-kit.json");
+export const databaseUrlPath = () => path.join(dataDir(), "database.url");
+export const databaseSslPath = () => path.join(dataDir(), "database.ssl");
+
+export type DatabaseSslMode = "off" | "require" | "insecure";
 
 function writePrivate(file: string, contents: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, contents, { mode: 0o600, flag: "wx" });
+}
+
+function writePrivateReplace(file: string, contents: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, contents, { mode: 0o600 });
+}
+
+export function hasDatabaseUrlFile(): boolean {
+  return fs.existsSync(databaseUrlPath());
+}
+
+export function loadDatabaseUrl(): string | null {
+  const file = databaseUrlPath();
+  if (!fs.existsSync(file)) return null;
+  const url = fs.readFileSync(file, "utf8").trim();
+  return url || null;
+}
+
+export function saveDatabaseUrl(url: string) {
+  writePrivateReplace(databaseUrlPath(), `${url.trim()}\n`);
+}
+
+export function loadDatabaseSslMode(): DatabaseSslMode {
+  const file = databaseSslPath();
+  if (!fs.existsSync(file)) return "off";
+  const mode = fs.readFileSync(file, "utf8").trim();
+  if (mode === "require" || mode === "insecure" || mode === "off") return mode;
+  return "off";
+}
+
+export function saveDatabaseSslMode(mode: DatabaseSslMode) {
+  writePrivateReplace(databaseSslPath(), `${mode}\n`);
 }
 
 let jwtSecret: string | null = null;

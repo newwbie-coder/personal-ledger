@@ -483,4 +483,16 @@ ALTER TABLE app_metadata ADD COLUMN IF NOT EXISTS license JSONB;
 UPDATE app_metadata SET schema_version = 7 WHERE id = 1;
 `,
   },
+  {
+    version: 8,
+    name: "seal_metadata_columns",
+    sql: `
+-- Audit detail becomes opaque ciphertext (sealed JSON string) so a database host cannot read it.
+ALTER TABLE audit_logs
+  ALTER COLUMN detail TYPE TEXT
+  USING CASE WHEN detail IS NULL THEN NULL ELSE detail::text END;
+
+UPDATE app_metadata SET schema_version = 8 WHERE id = 1;
+`,
+  },
 ];

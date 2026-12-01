@@ -18,22 +18,22 @@ Purpose: several staff keep one party ledger from their phones, anywhere, while 
 
 # Locked Architecture Decision
 
-**One box per company, in the company's office. No cloud provider, no vendor server.**
+**We ship the app only.** The client runs it on a computer they control. During setup they choose where the database lives: on that same computer, or on a Postgres they already have (private host, Supabase, Neon, RDS, …). A server we host is not offered until we actually operate one.
 
 ```
 Staff phone (PWA)
    │  WireGuard tunnel (encrypted, only enrolled phones)
    ▼
-Office router ── forwards UDP 51820 only
-   ▼
-Office box (Linux or Windows PC)
-   ├─ app container: HTTPS API + web app, keys in ./data
-   └─ Postgres container: no published port
+Client machine (office PC or their own VM)
+   ├─ app: HTTPS API + web app, encryption key in ./data
+   └─ database they chose
+        ├─ Postgres on this computer, or
+        └─ Postgres they already own (direct port 5432)
 ```
 
-- The box holds the database, the data key, the HTTPS certificate authority and the JWT secret. All are created on the box at first start.
-- The app maker issues a signed license file once. The box checks it offline with an embedded public key. There is no phone-home, no expiry, no kill switch.
-- Phones reach the box only through WireGuard. Nothing else is exposed to the internet.
+- The encryption key, HTTPS certificate authority and JWT secret are created on the app machine. The database host stores sealed fields and cannot read party names, amounts, notes, firm names, audit detail or notification text without that key.
+- The app maker issues a signed license file once. The box checks it offline. There is no phone-home, no expiry, no kill switch.
+- Phones reach the app through WireGuard. Nothing else is exposed to the internet.
 
 See [OFFICE_SETUP.md](OFFICE_SETUP.md) for installing a box.
 
@@ -52,7 +52,7 @@ Feels as easy as a paper ledger.
 # Product Principles
 
 - One-time purchase.
-- The customer owns the hardware, the data and every key.
+- The customer owns the app machine, the encryption key and the database choice.
 - The app maker cannot read, change, lock or switch off a customer's books.
 - Multi-user, reachable from anywhere over the office VPN, phone-first PWA.
 - Immutable accounting, provable with a fingerprint chain.
@@ -69,7 +69,7 @@ API
 - Serves the built web app on the same HTTPS origin
 
 Database
-- PostgreSQL 16 on the box (docker compose)
+- PostgreSQL 16 on the box (docker compose), or any direct Postgres the client already has
 
 Network
 - WireGuard for remote access; HTTPS with the office's own certificate authority

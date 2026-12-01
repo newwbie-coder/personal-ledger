@@ -9,9 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachClientMeta } from "./auth.js";
 import { pruneBackups, runBackup } from "./backup.js";
-import { dataDir, getJwtSecret } from "./box.js";
+import { dataDir, getDataKey, getJwtSecret } from "./box.js";
 import { lastChainReport, verifyChain } from "./chain.js";
-import { getPool, pingDatabase } from "./db.js";
+import { getPool, hasDatabaseConfig, pingDatabase } from "./db.js";
 import { requestLogger } from "./middleware.js";
 import { runMigrationsOnPool } from "./migrate.js";
 import { authRouter } from "./routes/auth.js";
@@ -26,6 +26,7 @@ import { reportsRouter } from "./routes/reports.js";
 import { setupRouter } from "./routes/setup.js";
 import { transfersRouter } from "./routes/transfers.js";
 import { usersRouter } from "./routes/users.js";
+import { sealPlaintextMetadata } from "./seal-backfill.js";
 import { getLocalWorkspace, loadLocalWorkspace } from "./workspaces.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -56,8 +57,13 @@ app.use(requestLogger);
 
 async function healthPayload() {
   const report = lastChainReport();
+  const database = !hasDatabaseConfig()
+    ? ("NOT_CONFIGURED" as const)
+    : (await pingDatabase())
+      ? ("OK" as const)
+      : ("ERROR" as const);
   return {
-    database: (await pingDatabase()) ? ("OK" as const) : ("ERROR" as const),
+    database,
     setup_complete: Boolean(getLocalWorkspace()),
     chain: report ? (report.ok ? ("OK" as const) : ("BROKEN" as const)) : ("UNCHECKED" as const),
     chain_checked_at: report?.verified_at ?? null,
@@ -188,10 +194,25 @@ function scheduleDaily(hour: number, task: () => Promise<void>) {
 
 async function start() {
   getJwtSecret();
-  const migrated = await runMigrationsOnPool(getPool());
-  if (migrated.applied.length) console.log(`Applied migrations: ${migrated.applied.join(", ")}`);
-  const workspace = await loadLocalWorkspace();
-  console.log(workspace ? `Company: ${workspace.company_name}` : "Not set up yet: open the app to run setup");
+  if (hasDatabaseConfig()) {
+    const migrated = await runMigrationsOnPool(getPool());
+    if (migrated.applied.length) console.log(`Applied migrations: ${migrated.applied.join(", ")}`);
+    const workspace = await loadLocalWorkspace();
+    const dek = getDataKey();
+    if (workspace && dek) {
+      const sealed = await sealPlaintextMetadata(dek);
+      if (sealed.firms || sealed.audit || sealed.notifications) {
+        console.log(
+          `Sealed plaintext metadata: firms=${sealed.firms}, audit=${sealed.audit}, notifications=${sealed.notifications}`,
+        );
+      }
+    }
+    console.log(
+      workspace ? `Company: ${workspace.company_name}` : "Not set up yet: open the app to run setup",
+    );
+  } else {
+    console.log("No database configured yet: open the app to choose where data is stored");
+  }
   startServers();
   await runChainCheck();
   const hour = Number(process.env.NIGHTLY_HOUR ?? 2);
