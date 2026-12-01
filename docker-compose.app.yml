@@ -1,0 +1,23 @@
+# App only: use when the database already lives on another host
+# (private server, Supabase, Neon, RDS, …).
+#
+#   docker compose -f docker-compose.app.yml up -d --build
+#
+# Then open the setup page and choose "A database I already have".
+# Do not set DATABASE_URL here — the box stores it under data/database.url after setup.
+services:
+  app:
+    build: .
+    image: ledger-box:latest
+    restart: unless-stopped
+    environment:
+      BOX_HOSTS: ${BOX_HOSTS:-10.8.0.1}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_KEEP: ${BACKUP_KEEP:-30}
+      NIGHTLY_HOUR: ${NIGHTLY_HOUR:-2}
+    volumes:
+      - ./data:/data
+      - ${BACKUP_HOST_DIR:-./backups}:/backups
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:443:8443"
+      - "${BIND_ADDRESS:-0.0.0.0}:80:8080"

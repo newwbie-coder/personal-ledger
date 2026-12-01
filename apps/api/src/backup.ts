@@ -14,6 +14,7 @@ import {
   type RecoveryKit,
   saveRecoveryKit,
 } from "./box.js";
+import { getActiveDatabaseUrl } from "./db.js";
 
 /**
  * Backup file layout:
@@ -24,9 +25,7 @@ const HEADER_LEN = 4 + 16 + 12 + 16;
 const TAG_OFFSET = 4 + 16 + 12;
 
 function databaseUrl(): string {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is required");
-  return url;
+  return getActiveDatabaseUrl();
 }
 
 function pgTool(name: "pg_dump" | "psql"): string {

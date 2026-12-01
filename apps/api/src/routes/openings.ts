@@ -5,7 +5,7 @@ import { requireAuth, requireRoles, type AppRequest } from "../auth.js";
 import { findPartyIdByName } from "../balances.js";
 import { openAmount, openText, sealAmount, sealField } from "../data-crypto.js";
 import { queryWorkspace, withTransaction } from "../db.js";
-import { requireActiveFirm } from "../firms.js";
+import { findActiveFirmIdByName, requireActiveFirm } from "../firms.js";
 import { requireDataKey, requireLicense } from "../middleware.js";
 
 export const openingsRouter = Router();
@@ -38,6 +38,7 @@ openingsRouter.get("/", requireRoles("owner", "manager"), async (req: AppRequest
     openings: result.rows.map((r) => ({
       ...r,
       party_name: openText(dek, r.party_name),
+      firm_name: openText(dek, r.firm_name),
       balance: openAmount(dek, r.balance),
       effective_date: r.effective_date
         ? new Date(r.effective_date).toISOString().slice(0, 10)
@@ -88,20 +89,20 @@ openingsRouter.put("/", requireDataKey, requireRoles("owner", "manager"), async 
     const row = await withTransaction(req.workspace!, async (client) => {
       let firmId = parsed.data.firm_id;
       if (!firmId) {
-        const firm = await client.query(
-          `SELECT firm_id FROM firms
-           WHERE status = 'active' AND LOWER(firm_name) = LOWER($1)
-           LIMIT 1`,
-          [parsed.data.firm_name],
-        );
-        if (!firm.rows[0]) {
+        firmId =
+          (await findActiveFirmIdByName(
+            req.workspace!,
+            dek,
+            parsed.data.firm_name!,
+            client,
+          )) ?? undefined;
+        if (!firmId) {
           throw Object.assign(new Error(`Firm not found: ${parsed.data.firm_name}`), {
             status: 404,
           });
         }
-        firmId = firm.rows[0].firm_id as string;
       }
-      await requireActiveFirm(req.workspace!, firmId!, client);
+      await requireActiveFirm(req.workspace!, firmId!, client, dek);
 
       let partyId = parsed.data.party_id;
       if (!partyId) {
@@ -326,16 +327,10 @@ openingsRouter.post(
 
       try {
         await withTransaction(req.workspace!, async (client) => {
-          const firm = await client.query(
-            `SELECT firm_id FROM firms
-             WHERE status = 'active' AND LOWER(firm_name) = LOWER($1)
-             LIMIT 1`,
-            [firm_name],
-          );
-          if (!firm.rows[0]) {
+          const firmId = await findActiveFirmIdByName(req.workspace!, dek, firm_name, client);
+          if (!firmId) {
             throw Object.assign(new Error(`Firm not found: ${firm_name}`), { status: 404 });
           }
-          const firmId = firm.rows[0].firm_id as string;
 
           let partyId =
             (await findPartyIdByName(req.workspace!, dek, party_name, client)) ?? null;

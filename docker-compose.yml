@@ -1,5 +1,11 @@
 # Office box: the app and its database run on this machine only.
 # Postgres has no published port; only the app container can reach it.
+#
+# Full install (app + local Postgres):
+#   docker compose up -d --build
+#
+# App only (you already have Postgres elsewhere):
+#   docker compose -f docker-compose.app.yml up -d --build
 services:
   db:
     image: postgres:16-alpine

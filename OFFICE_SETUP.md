@@ -1,20 +1,30 @@
 # Office box setup
 
-One computer in the office runs the ledger. Staff phones reach it from anywhere through WireGuard. Nothing runs in a cloud, and the app maker has no access.
+One computer you control runs the ledger app. Staff phones reach it from anywhere through WireGuard. We ship the app only — we do not host your database or hold your encryption key.
+
+At first setup you choose where the database lives:
+
+- **On this computer** — the bundled Postgres that comes with the full install.
+- **A database you already have** — your own server, a private host, or a public service such as Supabase, Neon or RDS. Use the **direct** Postgres connection on port **5432**, not a transaction pooler.
+
+The encryption key stays on the app machine. A database host can delete the database or switch it off, but cannot read sealed ledger fields without that key.
 
 ## 1) What you need
 
-- A PC that stays on: any 64-bit machine with 8 GB RAM and an SSD. A small mini PC is ideal.
-- A UPS, so power cuts do not corrupt the database.
-- An internet connection with a **public IP address**. Ask the ISP for a static IP. Many mobile and fibre plans use carrier-grade NAT, which makes the office unreachable from outside; a static IP fixes that. If the IP is public but changes, use a dynamic DNS name instead.
-- Admin access to the office router, to forward one UDP port.
+- A PC (or VM) that stays on: any 64-bit machine with 8 GB RAM and an SSD. A small mini PC is ideal.
+- A UPS, so power cuts do not corrupt a local database.
+- An internet connection with a **public IP address** if phones must reach the app from mobile data. Ask the ISP for a static IP. Many mobile and fibre plans use carrier-grade NAT, which makes the office unreachable from outside; a static IP fixes that. If the IP is public but changes, use a dynamic DNS name instead.
+- Admin access to the office router, to forward one UDP port (for the extreme / office-box path).
 - A USB drive or NAS share for backups.
+- For the "database I already have" path: an empty Postgres database, and the host's firewall allowing the app machine's address on port 5432.
 
 Linux (Ubuntu Server 24.04 LTS) is recommended because it runs unattended. Windows works too, but Docker Desktop only starts after a user signs in, so set Windows to sign in automatically and never sleep.
 
 Turn on full-disk encryption (LUKS during Ubuntu install, or BitLocker on Windows), and keep the box in a locked room or cabinet.
 
 ## 2) Install the app
+
+### Option A — app + database on this computer
 
 Linux:
 
@@ -35,16 +45,32 @@ notepad .env
 docker compose up -d --build
 ```
 
+### Option B — app only (database already exists)
+
+```sh
+cp .env.example .env
+# set BOX_HOSTS, BACKUP_PASSPHRASE, BACKUP_HOST_DIR (POSTGRES_PASSWORD is unused)
+docker compose -f docker-compose.app.yml up -d --build
+```
+
+Create an empty database first. Allow this machine's IP on the Postgres host. Use the **direct** connection string (port 5432).
+
+| Provider | What to enter in setup |
+|----------|------------------------|
+| Private Postgres | Host, port 5432, database, user, password. SSL off on a trusted LAN, or "accept private certificate" if you use your own TLS. |
+| Supabase | Project Settings → Database → **Direct connection** (not Session / Transaction pooler). Port 5432. SSL required. |
+| Neon / RDS | The standard Postgres URL on port 5432. SSL required. |
+
 Settings in `.env`:
 
 | Setting | Value |
 |---------|-------|
-| `POSTGRES_PASSWORD` | Long random text. Only the box uses it. |
+| `POSTGRES_PASSWORD` | Long random text for Option A only. Only the box uses it. |
 | `BOX_HOSTS` | `10.8.0.1` plus the box's LAN IP if staff also use office Wi-Fi, for example `10.8.0.1,192.168.1.50` |
 | `BACKUP_PASSPHRASE` | Long passphrase for nightly backups. Write it down with the recovery passphrase. |
 | `BACKUP_HOST_DIR` | Folder on the USB drive or NAS, for example `/mnt/backup/ledger` or `E:/ledger-backups` |
 
-The first start creates the office certificate authority and HTTPS certificate in `data/tls`, and the JWT secret in `data/keys`.
+The first start creates the office certificate authority and HTTPS certificate in `data/tls`, and the JWT secret in `data/keys`. The database URL, when chosen in setup, is saved only on this machine as `data/database.url`.
 
 ## 3) Set up WireGuard
 
@@ -68,10 +94,11 @@ On the router, forward **UDP 51820 only** to the box's LAN IP. Do not forward 80
 
 On the box itself, or on a phone after step 5, open `https://10.8.0.1/setup` (or `https://localhost/setup` on the box):
 
-1. Upload the license file you received.
-2. Create the owner account.
-3. Choose the recovery passphrase and type it twice.
-4. Download the recovery kit. Store it off the box: a USB stick at home, plus a printed copy.
+1. Choose where the database lives (**On this computer** or **A database I already have**). For a remote database, test the connection before continuing.
+2. Upload the license file you received.
+3. Create the owner account.
+4. Choose the recovery passphrase and type it twice.
+5. Download the recovery kit. Store it off the box: a USB stick at home, plus a printed copy.
 
 Keep the recovery passphrase and backup passphrase on paper in a safe place. Without them, a dead box cannot be restored, and no one can reset them.
 

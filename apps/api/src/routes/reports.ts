@@ -59,7 +59,7 @@ async function loadStatement(
   const dek = req.dataKey ?? null;
   let firmName: string | null = null;
   if (firm_id) {
-    const firm = await requireActiveFirm(req.workspace!, firm_id);
+    const firm = await requireActiveFirm(req.workspace!, firm_id, undefined, dek);
     firmName = firm.firm_name;
   }
 
@@ -140,7 +140,7 @@ async function loadStatement(
     return {
       entry_id: e.entry_id,
       firm_id: e.firm_id,
-      firm_name: e.firm_name,
+      firm_name: openText(dek, e.firm_name),
       date_time: e.date_time,
       type: e.type,
       amount,

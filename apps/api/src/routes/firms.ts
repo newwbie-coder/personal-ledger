@@ -3,8 +3,10 @@ import { z } from "zod";
 import { writeAudit } from "../audit.js";
 import { requireAuth, requireRoles, type AppRequest } from "../auth.js";
 import { computeOutstanding } from "../balances.js";
+import { sealField } from "../data-crypto.js";
 import { queryWorkspace, withTransaction } from "../db.js";
-import { requireLicense } from "../middleware.js";
+import { revealFirmName } from "../firms.js";
+import { requireDataKey, requireLicense } from "../middleware.js";
 
 export const firmsRouter = Router();
 
@@ -12,6 +14,7 @@ firmsRouter.use(requireAuth, requireLicense);
 
 firmsRouter.get("/", async (req: AppRequest, res) => {
   const includeArchived = req.query.include_archived === "true";
+  const dek = req.dataKey ?? null;
   if (req.user!.role === "employee") {
     const assigned = await queryWorkspace(
       req.workspace!,
@@ -21,7 +24,12 @@ firmsRouter.get("/", async (req: AppRequest, res) => {
        WHERE u.user_id = $1 AND f.status = 'active'`,
       [req.user!.user_id],
     );
-    res.json({ firms: assigned.rows, locked: true });
+    res.json({
+      firms: assigned.rows.map((r) =>
+        revealFirmName(dek, r as { firm_id: string; firm_name: string; status: string; created_at: string }),
+      ),
+      locked: true,
+    });
     return;
   }
   const result = await queryWorkspace(
@@ -31,33 +39,44 @@ firmsRouter.get("/", async (req: AppRequest, res) => {
      ${includeArchived ? "" : "WHERE status = 'active'"}
      ORDER BY created_at ASC`,
   );
-  res.json({ firms: result.rows, locked: false });
+  res.json({
+    firms: result.rows.map((r) =>
+      revealFirmName(dek, r as { firm_id: string; firm_name: string; status: string; created_at: string }),
+    ),
+    locked: false,
+  });
 });
 
 const createSchema = z.object({
   firm_name: z.string().min(1).max(200),
 });
 
-firmsRouter.post("/", requireRoles("owner"), async (req: AppRequest, res) => {
+firmsRouter.post("/", requireRoles("owner"), requireDataKey, async (req: AppRequest, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const result = await queryWorkspace(
+  const plainName = parsed.data.firm_name.trim();
+  const result = await queryWorkspace<{
+    firm_id: string;
+    firm_name: string;
+    status: string;
+    created_at: string;
+  }>(
     req.workspace!,
     `INSERT INTO firms (firm_name, status)
      VALUES ($1, 'active')
      RETURNING firm_id, firm_name, status, created_at`,
-    [parsed.data.firm_name.trim()],
+    [sealField(req.dataKey!, plainName)],
   );
-  const firm = result.rows[0];
+  const firm = { ...revealFirmName(req.dataKey!, result.rows[0]), firm_name: plainName };
   await writeAudit(req.workspace!, {
     actor_user_id: req.user!.user_id,
     action: "firm.create",
     entity_type: "firm",
     entity_id: firm.firm_id,
-    detail: { firm_name: firm.firm_name },
+    detail: { firm_name: plainName },
     ip_address: req.clientIp,
     device: req.clientDevice,
   });
@@ -75,7 +94,7 @@ firmsRouter.post("/:id/archive", requireRoles("owner"), async (req: AppRequest, 
         throw Object.assign(new Error("Firm not found"), { status: 404 });
       }
       if (existing.rows[0].status === "archived") {
-        return existing.rows[0];
+        return revealFirmName(req.dataKey ?? null, existing.rows[0]);
       }
 
       const activeCount = await client.query<{ count: string }>(
@@ -102,7 +121,7 @@ firmsRouter.post("/:id/archive", requireRoles("owner"), async (req: AppRequest, 
          RETURNING firm_id, firm_name, status, created_at`,
         [req.params.id],
       );
-      return updated.rows[0];
+      return revealFirmName(req.dataKey ?? null, updated.rows[0]);
     });
 
     await writeAudit(req.workspace!, {
@@ -143,5 +162,15 @@ firmsRouter.post("/:id/restore", requireRoles("owner"), async (req: AppRequest, 
     ip_address: req.clientIp,
     device: req.clientDevice,
   });
-  res.json({ firm: result.rows[0] });
+  res.json({
+    firm: revealFirmName(
+      req.dataKey ?? null,
+      result.rows[0] as {
+        firm_id: string;
+        firm_name: string;
+        status: string;
+        created_at: string;
+      },
+    ),
+  });
 });

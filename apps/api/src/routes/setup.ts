@@ -12,8 +12,20 @@ import {
   saveRecoveryKit,
   type RecoveryKit,
 } from "../box.js";
+import { isSealedField, sealField } from "../data-crypto.js";
+import {
+  buildDatabaseUrl,
+  configureDatabase,
+  configureLocalDatabase,
+  hasDatabaseConfig,
+  localDatabaseAvailable,
+  testDatabaseConnection,
+  type DatabaseSslMode,
+} from "../db.js";
 import { getPool } from "../db.js";
 import { verifyLicense, type LicenseFile } from "../license.js";
+import { runMigrationsOnPool } from "../migrate.js";
+import { sealPlaintextMetadata } from "../seal-backfill.js";
 import { getLocalWorkspace, loadLocalWorkspace, publicWorkspace } from "../workspaces.js";
 
 export const setupRouter = Router();
@@ -23,6 +35,8 @@ setupRouter.get("/status", (_req, res) => {
   res.json({
     setup_complete: Boolean(workspace),
     company_name: workspace?.company_name ?? null,
+    database_configured: hasDatabaseConfig(),
+    local_database_available: localDatabaseAvailable(),
   });
 });
 
@@ -32,6 +46,102 @@ setupRouter.post("/license/check", (req, res) => {
     res.json({ ok: true, license: license.payload });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : "Invalid license" });
+  }
+});
+
+const sslModeSchema = z.enum(["off", "require", "insecure"]);
+
+const fieldsSchema = z.object({
+  host: z.string().min(1).max(255),
+  port: z.coerce.number().int().min(1).max(65535).default(5432),
+  database: z.string().min(1).max(128),
+  user: z.string().min(1).max(128),
+  password: z.string().min(1).max(512),
+  ssl: sslModeSchema.default("require"),
+});
+
+const urlSchema = z.object({
+  url: z.string().min(1).max(2000),
+  ssl: sslModeSchema.default("require"),
+});
+
+function connectionFromBody(body: unknown): { url: string; ssl: DatabaseSslMode } {
+  const asUrl = urlSchema.safeParse(body);
+  if (asUrl.success && asUrl.data.url.trim()) {
+    return { url: asUrl.data.url.trim(), ssl: asUrl.data.ssl };
+  }
+  const asFields = fieldsSchema.safeParse(body);
+  if (!asFields.success) {
+    throw Object.assign(new Error("Provide a database URL or host, port, database, user, and password"), {
+      status: 400,
+    });
+  }
+  return {
+    url: buildDatabaseUrl(asFields.data),
+    ssl: asFields.data.ssl,
+  };
+}
+
+setupRouter.post("/database/test", async (req, res) => {
+  try {
+    const { url, ssl } = connectionFromBody(req.body);
+    const result = await testDatabaseConnection(url, ssl);
+    res.json(result);
+  } catch (err) {
+    const e = err as { status?: number; message?: string };
+    res.status(e.status ?? 400).json({ error: e.message ?? "Connection failed" });
+  }
+});
+
+async function afterDatabaseConfigured() {
+  const migrated = await runMigrationsOnPool(getPool());
+  if (migrated.applied.length) {
+    console.log(`Applied migrations: ${migrated.applied.join(", ")}`);
+  }
+  await loadLocalWorkspace();
+  const dek = getDataKey();
+  if (dek) await sealPlaintextMetadata(dek);
+  return migrated;
+}
+
+setupRouter.post("/database/configure", async (req, res) => {
+  if (getLocalWorkspace()) {
+    res.status(409).json({ error: "This box is already set up; the database cannot be changed here" });
+    return;
+  }
+  try {
+    const { url, ssl } = connectionFromBody(req.body);
+    await configureDatabase(url, ssl);
+    const migrated = await afterDatabaseConfigured();
+    res.json({
+      ok: true,
+      database_configured: true,
+      schema_version: migrated.schema_version,
+      applied: migrated.applied,
+    });
+  } catch (err) {
+    const e = err as { status?: number; message?: string };
+    res.status(e.status ?? 400).json({ error: e.message ?? "Could not configure the database" });
+  }
+});
+
+setupRouter.post("/database/local", async (_req, res) => {
+  if (getLocalWorkspace()) {
+    res.status(409).json({ error: "This box is already set up; the database cannot be changed here" });
+    return;
+  }
+  try {
+    await configureLocalDatabase();
+    const migrated = await afterDatabaseConfigured();
+    res.json({
+      ok: true,
+      database_configured: true,
+      schema_version: migrated.schema_version,
+      applied: migrated.applied,
+    });
+  } catch (err) {
+    const e = err as { status?: number; message?: string };
+    res.status(e.status ?? 400).json({ error: e.message ?? "Could not use the local database" });
   }
 });
 
@@ -80,14 +190,26 @@ async function createCompany(input: {
          license = EXCLUDED.license`,
       [company_uuid, SCHEMA_VERSION, input.license.payload.license_id, JSON.stringify(input.license)],
     );
+
+    // Key first. Migration 3 may already have inserted a plaintext "Main Firm".
+    const dek = getDataKey() ?? createDataKey();
     await client.query(
       `INSERT INTO firms (firm_name, status)
-       SELECT 'Main Firm', 'active'
+       SELECT $1, 'active'
        WHERE NOT EXISTS (SELECT 1 FROM firms WHERE status = 'active')`,
+      [sealField(dek, "Main Firm")],
     );
+    const plainFirms = await client.query<{ firm_id: string; firm_name: string }>(
+      `SELECT firm_id, firm_name FROM firms`,
+    );
+    for (const row of plainFirms.rows) {
+      if (isSealedField(row.firm_name)) continue;
+      await client.query(`UPDATE firms SET firm_name = $1 WHERE firm_id = $2`, [
+        sealField(dek, row.firm_name),
+        row.firm_id,
+      ]);
+    }
 
-    // A key left by an interrupted earlier attempt is reused rather than replaced.
-    const dek = getDataKey() ?? createDataKey();
     const recoveryKit = buildRecoveryKit(dek, input.recovery_passphrase, companyName);
     saveRecoveryKit(recoveryKit);
 
@@ -102,6 +224,10 @@ async function createCompany(input: {
 }
 
 setupRouter.post("/initialize", async (req: AppRequest, res) => {
+  if (!hasDatabaseConfig()) {
+    res.status(503).json({ error: "Configure a database before finishing setup", code: "DATABASE_NOT_CONFIGURED" });
+    return;
+  }
   if (getLocalWorkspace()) {
     res.status(409).json({ error: "This box is already set up" });
     return;

@@ -36,7 +36,7 @@ dashboardRouter.get("/", async (req: AppRequest, res) => {
 
   if (firmId) {
     try {
-      const firm = await requireActiveFirm(req.workspace!, firmId);
+      const firm = await requireActiveFirm(req.workspace!, firmId, undefined, req.dataKey ?? null);
       firmName = firm.firm_name;
     } catch (err: unknown) {
       const e = err as { status?: number; message?: string };

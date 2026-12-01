@@ -31,6 +31,7 @@ export function decryptLedgerRow(
 ): Record<string, unknown> {
   return {
     ...row,
+    firm_name: row.firm_name == null ? row.firm_name : openText(dek, row.firm_name),
     amount: openAmount(dek, row.amount),
     description: openText(dek, row.description ?? ""),
   };
@@ -42,6 +43,7 @@ export function decryptOpeningRow(
 ): Record<string, unknown> {
   return {
     ...row,
+    firm_name: row.firm_name == null ? row.firm_name : openText(dek, row.firm_name),
     balance: openAmount(dek, row.balance),
   };
 }
@@ -52,6 +54,12 @@ export function decryptTransferRow(
 ): Record<string, unknown> {
   return {
     ...row,
+    source_firm_name:
+      row.source_firm_name == null ? row.source_firm_name : openText(dek, row.source_firm_name),
+    destination_firm_name:
+      row.destination_firm_name == null
+        ? row.destination_firm_name
+        : openText(dek, row.destination_firm_name),
     amount: openAmount(dek, row.amount),
     description: openText(dek, row.description ?? ""),
   };

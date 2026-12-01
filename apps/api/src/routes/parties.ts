@@ -3,10 +3,9 @@ import { z } from "zod";
 import { writeAudit } from "../audit.js";
 import { requireAuth, requireRoles, type AppRequest } from "../auth.js";
 import { computePartyBalance, listPartiesWithBalances } from "../balances.js";
-import { sealAmount, sealField } from "../data-crypto.js";
+import { openAmount, openText, sealAmount, sealField } from "../data-crypto.js";
 import { queryWorkspace, withTransaction } from "../db.js";
 import { decryptPartyRow } from "../field-crypto.js";
-import { openAmount } from "../data-crypto.js";
 import { assertFirmAccess, getAssignedFirmId } from "../firm-access.js";
 import { requireActiveFirm } from "../firms.js";
 import { requireDataKey, requireLicense } from "../middleware.js";
@@ -121,7 +120,7 @@ partiesRouter.get("/:id", async (req: AppRequest, res) => {
     );
     firm_balances.push({
       firm_id: r.firm_id,
-      firm_name: r.firm_name,
+      firm_name: openText(req.dataKey ?? null, r.firm_name),
       status: r.status,
       opening_balance,
       opening_locked: Boolean(r.opening_locked),
@@ -210,7 +209,7 @@ partiesRouter.post("/", requireDataKey, async (req: AppRequest, res) => {
       ip_address: req.clientIp,
       device: req.clientDevice,
     });
-    await notifyOwners(req.workspace!, {
+    await notifyOwners(req.workspace!, dek, {
       title: "Party added",
       body: `${req.user!.name} added ${party.party_name}`,
       entity_type: "party",
@@ -286,7 +285,7 @@ partiesRouter.patch(
       ip_address: req.clientIp,
       device: req.clientDevice,
     });
-    await notifyOwners(req.workspace!, {
+    await notifyOwners(req.workspace!, dek, {
       title: "Party edited",
       body: `${req.user!.name} edited ${String(party.party_name)}`,
       entity_type: "party",

@@ -1,4 +1,6 @@
 import type { WorkspaceRecord } from "./workspaces.js";
+import { getDataKey } from "./box.js";
+import { sealField } from "./data-crypto.js";
 import { queryWorkspace } from "./db.js";
 
 export async function writeAudit(
@@ -14,6 +16,12 @@ export async function writeAudit(
   },
 ) {
   try {
+    let detail: string | null = null;
+    if (input.detail != null) {
+      const plain = JSON.stringify(input.detail);
+      const dek = getDataKey();
+      detail = dek ? sealField(dek, plain) : plain;
+    }
     await queryWorkspace(
       workspace,
       `INSERT INTO audit_logs
@@ -24,7 +32,7 @@ export async function writeAudit(
         input.action,
         input.entity_type ?? null,
         input.entity_id ?? null,
-        input.detail ? JSON.stringify(input.detail) : null,
+        detail,
         input.ip_address ?? null,
         input.device ?? null,
       ],

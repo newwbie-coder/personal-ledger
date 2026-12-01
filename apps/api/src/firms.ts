@@ -1,11 +1,20 @@
 import type { PoolClient } from "pg";
 import type { WorkspaceRecord } from "./workspaces.js";
+import { openText } from "./data-crypto.js";
 import { queryWorkspace } from "./db.js";
+
+export function revealFirmName(
+  dek: Buffer | null | undefined,
+  firm: { firm_id: string; firm_name: string; status: string; created_at: string },
+) {
+  return { ...firm, firm_name: openText(dek ?? null, firm.firm_name) };
+}
 
 export async function requireActiveFirm(
   workspace: WorkspaceRecord,
   firmId: string,
   client?: PoolClient,
+  dek?: Buffer | null,
 ) {
   const sql = `SELECT firm_id, firm_name, status, created_at
                FROM firms WHERE firm_id = $1`;
@@ -20,12 +29,32 @@ export async function requireActiveFirm(
   if (firm.status !== "active") {
     throw Object.assign(new Error("Firm is archived"), { status: 400 });
   }
-  return firm as {
+  const row = firm as {
     firm_id: string;
     firm_name: string;
     status: string;
     created_at: string;
   };
+  // Callers that need a readable firm_name must pass the data key.
+  return dek ? revealFirmName(dek, row) : row;
+}
+
+/** Match a firm by plaintext name after decrypting sealed firm_name values. */
+export async function findActiveFirmIdByName(
+  workspace: WorkspaceRecord,
+  dek: Buffer,
+  name: string,
+  client?: PoolClient,
+): Promise<string | null> {
+  const sql = `SELECT firm_id, firm_name FROM firms WHERE status = 'active'`;
+  const result = client
+    ? await client.query<{ firm_id: string; firm_name: string }>(sql)
+    : await queryWorkspace<{ firm_id: string; firm_name: string }>(workspace, sql);
+  const wanted = name.trim().toLowerCase();
+  for (const row of result.rows) {
+    if (openText(dek, row.firm_name).toLowerCase() === wanted) return row.firm_id;
+  }
+  return null;
 }
 
 /** Party balance within one firm (opening + party entries only; transfers excluded). */
